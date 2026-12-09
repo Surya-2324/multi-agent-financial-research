@@ -92,7 +92,47 @@ if MLFLOW_ENABLED:
 # ── LLM — Groq ───────────────────────────────────────────────────
 print("🔧 Initialising Groq LLM...")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
-llm = ChatGroq(model="llama-3.3-70b-versatile", temperature=0, api_key=GROQ_API_KEY)
+
+# Groq retires models without notice (llama-3.3-70b-versatile now returns 404), so pick
+# from what the account can actually use. GROQ_MODEL in the environment wins if available.
+GROQ_PREFERRED = [
+    "openai/gpt-oss-120b",
+    "moonshotai/kimi-k2-instruct-0905",
+    "moonshotai/kimi-k2-instruct",
+    "llama-3.3-70b-versatile",
+    "qwen/qwen3-32b",
+    "meta-llama/llama-4-maverick-17b-128e-instruct",
+    "openai/gpt-oss-20b",
+    "llama-3.1-8b-instant",
+]
+
+
+def resolve_groq_model() -> str:
+    wanted = [m for m in [os.getenv("GROQ_MODEL")] if m] + GROQ_PREFERRED
+    try:
+        r = requests.get("https://api.groq.com/openai/v1/models",
+                         headers={"Authorization": f"Bearer {GROQ_API_KEY}"}, timeout=10)
+        available = {m["id"] for m in r.json().get("data", []) if m.get("active", True)}
+    except Exception:
+        available = set()
+    if not available:
+        return wanted[0]
+    for m in wanted:
+        if m in available:
+            return m
+    chat = sorted(m for m in available if not any(x in m for x in ("whisper", "guard", "tts", "embed")))
+    return chat[0] if chat else wanted[0]
+
+
+GROQ_MODEL = resolve_groq_model()
+print(f"✅ Groq model: {GROQ_MODEL}")
+llm = ChatGroq(model=GROQ_MODEL, temperature=0.2, api_key=GROQ_API_KEY)
+
+
+def ask_llm(prompt: str) -> str:
+    """LLM call with any <think>...</think> reasoning stripped (Qwen-style models emit it)."""
+    out = llm.invoke(prompt).content
+    return re.sub(r"<think>.*?</think>", "", out, flags=re.S).strip()
 
 def groq_config_error():
     if not GROQ_API_KEY or not GROQ_API_KEY.strip():
@@ -363,16 +403,31 @@ def _bars_to_history(results):
         "volumes": [int(r["v"]) for r in results],
     }
 
+_news_cache = {}  # ticker -> (fetched_at, items); 15 min, saves Polygon's 5/min quota
+
+
 def polygon_news(ticker: str):
-    data = pg_get("/v2/reference/news", {"ticker": ticker, "limit": "8", "order": "desc"})
-    return [
-        {
-            "title":     n.get("title", "Untitled"),
-            "publisher": n.get("publisher", {}).get("name", "News"),
-            "link":      n.get("article_url", "#"),
-        }
-        for n in data.get("results", [])
-    ]
+    hit = _news_cache.get(ticker.upper())
+    if hit and time.time() - hit[0] < 900:
+        return hit[1]
+    data = pg_get("/v2/reference/news", {"ticker": ticker, "limit": "10", "order": "desc", "sort": "published_utc"})
+    items = []
+    for n in data.get("results", []):
+        sentiment = next((i.get("sentiment") for i in n.get("insights") or []
+                          if i.get("ticker", "").upper() == ticker.upper()), None)
+        items.append({
+            "title":       n.get("title", "Untitled"),
+            "publisher":   n.get("publisher", {}).get("name", "News"),
+            "link":        n.get("article_url", "#"),
+            "published":   (n.get("published_utc") or "")[:10],
+            "description": (n.get("description") or "")[:400],
+            "sentiment":   sentiment,
+        })
+    if items:
+        _news_cache[ticker.upper()] = (time.time(), items)
+    elif hit:
+        return hit[1]
+    return items
 
 # ════════════════════════════════════════════════════════════════
 # ALPHA VANTAGE — P/E, Forward P/E, dividend, analyst target
@@ -526,21 +581,40 @@ class State(TypedDict):
 def run_lightweight_analysis(ticker: str, question: str):
     timings = {}
 
+    today = datetime.now().strftime("%Y-%m-%d")
+
     t0   = time.time()
-    plan = [l.strip() for l in llm.invoke(
-        f"Question: {question}\nBreak into 3 research tasks. Numbered list only."
-    ).content.split("\n") if l.strip() and l[0].isdigit()]
+    plan = [l.strip() for l in ask_llm(
+        f"Question about {ticker}: {question}\nBreak into 3 research tasks. Numbered list only."
+    ).split("\n") if l.strip() and l.strip()[0].isdigit()]
     timings["planner"] = round(time.time()-t0, 2)
 
+    # 10-K: durable facts (may be up to a year old). Optional: UK tickers have none.
     t0      = time.time()
-    context = retrieve_10k_context(ticker, question)
-    if not context:
-        return None
-    rag_out = llm.invoke(
-        f"Use ONLY this 10-K context. Cite specific numbers.\n"
+    try:
+        context = retrieve_10k_context(ticker, question)
+    except Exception:
+        context = None
+    rag_out = ask_llm(
+        "Use ONLY this context from the company's latest annual 10-K filing. Quote specific numbers "
+        "and the fiscal year they refer to. If the context does not answer the question, say so.\n"
         f"CONTEXT:\n{context}\nQUESTION: {question}\nKey findings:"
-    ).content
+    ) if context else "No 10-K filing available for this ticker."
     timings["rag"] = round(time.time()-t0, 2)
+
+    # Latest news: what changed since the filing
+    t0 = time.time()
+    try:
+        news = polygon_news(ticker)[:8]
+    except Exception:
+        news = []
+    news_block = "\n".join(
+        f"- [{n['published']}] {n['title']} ({n['publisher']}"
+        + (f", sentiment: {n['sentiment']}" if n.get("sentiment") else "") + ")"
+        + (f": {n['description']}" if n.get("description") else "")
+        for n in news
+    ) or "No recent news retrieved."
+    timings["news"] = round(time.time()-t0, 2)
 
     t0        = time.time()
     live_data = get_live_data(ticker)
@@ -548,16 +622,31 @@ def run_lightweight_analysis(ticker: str, question: str):
 
     t0   = time.time()
     live = (f"Company: {live_data['company']}  Price: ${live_data['current_price']}\n"
-            f"Market Cap: {live_data['market_cap']}  P/E: {live_data['pe_ratio']}\n"
-            f"52w: ${live_data['52w_low']} – ${live_data['52w_high']}")
-    report = llm.invoke(
-        f"Senior investment analyst. Question: {question}\n"
-        f"PLAN: {plan}\n10-K FINDINGS: {rag_out}\nLIVE DATA: {live}\n"
-        f"Write: 1. Summary 2. Key Strengths 3. Valuation 4. Recommendation"
-    ).content
+            f"Market Cap: {live_data['market_cap']}  P/E (TTM): {live_data['pe_ratio']}\n"
+            f"52w range: ${live_data['52w_low']} – ${live_data['52w_high']}")
+    report = ask_llm(
+        f"You are a senior equity research analyst. Today is {today}.\n"
+        f"QUESTION about {ticker}: {question}\n\n"
+        f"RESEARCH PLAN: {plan}\n\n"
+        f"LATEST NEWS (newest first; most current information):\n{news_block}\n\n"
+        f"10-K FINDINGS (annual filing, can be months old):\n{rag_out}\n\n"
+        f"LIVE MARKET DATA (as of {today}):\n{live}\n\n"
+        "Write a concise report in markdown with these sections:\n"
+        "1. **Answer** - answer the question directly in 2-3 sentences.\n"
+        "2. **Recent developments** - what the latest news says, citing dates and publishers.\n"
+        "3. **Fundamentals** - key facts from the 10-K, with the fiscal year.\n"
+        "4. **Valuation** - use the live price, P/E and 52-week range.\n"
+        "5. **Risks**\n"
+        "6. **View** - a balanced conclusion, not personal financial advice.\n"
+        "Rules: use only the information above; never invent numbers, dates or events. "
+        "When news and the 10-K disagree, prefer the newer source and say so. "
+        "If something needed to answer is missing, say what is missing."
+    )
     timings["analyst"] = round(time.time()-t0, 2)
 
-    return {"final_report": report, "timings": timings, "live_data": live_data}
+    return {"final_report": report, "timings": timings, "live_data": live_data,
+            "news_used": [{"title": n["title"], "published": n["published"], "link": n["link"]} for n in news],
+            "model": GROQ_MODEL}
 
 # ════════════════════════════════════════════════════════════════
 # API ROUTES
@@ -691,6 +780,11 @@ def api_news(ticker: str):
     except Exception as e:
         return {"news": [], "error": str(e)}
 
+@app.get("/api/health")
+def api_health():
+    return {"status": "ok", "llm_model": GROQ_MODEL, "groq_key_set": bool(GROQ_API_KEY)}
+
+
 class AnalyseRequest(BaseModel):
     ticker: str
     question: str
@@ -721,6 +815,8 @@ def api_analyse(req: AnalyseRequest):
             "timings":    result["timings"],
             "total_time": total,
             "live_data":  result["live_data"],
+            "news_used":  result["news_used"],
+            "model":      result["model"],
         }
     except Exception as e:
         traceback.print_exc()
