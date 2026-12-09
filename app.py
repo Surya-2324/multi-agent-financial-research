@@ -18,7 +18,7 @@ from pydantic import BaseModel
 
 from bs4 import BeautifulSoup
 
-from retrieval import BM25, make_chunks
+from retrieval import BM25, make_chunks, round_robin
 
 from langgraph.graph import StateGraph, END
 from langchain_groq import ChatGroq
@@ -536,7 +536,7 @@ def download_10k(cik: str, ticker: str):
 _bm25_index = {}  # ticker -> (chunks, BM25 index); built once per process
 
 
-def retrieve_10k_context(ticker: str, question: str, k: int = 4):
+def retrieve_10k_context(ticker: str, question: str, k: int = 4, extra_queries=()):
     cik  = get_cik(ticker)
     if not cik:
         return None
@@ -545,10 +545,28 @@ def retrieve_10k_context(ticker: str, question: str, k: int = 4):
         if not text:
             return None
         chunks = make_chunks(text)
-        _bm25_index[ticker.upper()] = (chunks, BM25(chunks))
-    chunks, bm25 = _bm25_index[ticker.upper()]
-    # BM25 (see retrieval.py; measured against golden_set.json by eval_rag.py)
-    return "\n\n".join(chunks[i] for i in bm25.rank(question)[:k])
+        label = f"10-K for the fiscal year ended {fiscal_year_end(text)}"
+        _bm25_index[ticker.upper()] = (chunks, BM25(chunks), label)
+    chunks, bm25, label = _bm25_index[ticker.upper()]
+    # BM25 (see retrieval.py; measured against golden_set.json by eval_rag.py).
+    # Planner sub-questions are searched too, taking each one's top hits in turn,
+    # so one narrow wording doesn't decide everything the analyst sees.
+    rankings = [bm25.rank(q) for q in (question, *extra_queries) if q]
+    top = round_robin(rankings, k)
+    return f"[Source: {label}]\n\n" + "\n\n".join(chunks[i] for i in sorted(top))
+
+
+def fiscal_year_end(text: str) -> str:
+    """Period end of a 10-K. EDGAR's inline-XBRL text starts with e.g. 'nvda-20260125'."""
+    m = re.match(r"\W*[a-z]+-(\d{8})\b", text[:200])
+    if m:
+        try:
+            return datetime.strptime(m.group(1), "%Y%m%d").strftime("%B %d, %Y")
+        except ValueError:
+            pass
+    flat = " ".join(text[:300000].split())
+    m = re.search(r"(?i)for the fiscal year ended:? ([A-Za-z]+ \d{1,2}, \d{4})", flat)
+    return m.group(1) if m else "(date not found)"
 
 def get_live_data(ticker: str):
     try:
@@ -592,7 +610,8 @@ def run_lightweight_analysis(ticker: str, question: str):
     # 10-K: durable facts (may be up to a year old). Optional: UK tickers have none.
     t0      = time.time()
     try:
-        context = retrieve_10k_context(ticker, question)
+        context = retrieve_10k_context(ticker, question, k=8,
+                                       extra_queries=[re.sub(r"^\d+[.)]\s*", "", p) for p in plan[:3]])
     except Exception:
         context = None
     rag_out = ask_llm(
@@ -638,7 +657,8 @@ def run_lightweight_analysis(ticker: str, question: str):
         "4. **Valuation** - use the live price, P/E and 52-week range.\n"
         "5. **Risks**\n"
         "6. **View** - a balanced conclusion, not personal financial advice.\n"
-        "Rules: use only the information above; never invent numbers, dates or events. "
+        f"Rules: use only the information above; never invent numbers, dates or events. "
+        f"Live market data is as of {today}; do not attach any other date to it. "
         "When news and the 10-K disagree, prefer the newer source and say so. "
         "If something needed to answer is missing, say what is missing."
     )

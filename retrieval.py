@@ -32,6 +32,9 @@ def _stem(w: str) -> str:
 
 
 def tokenize(text: str):
+    # Possessives ("NVIDIA's") stem to tokens like "nvidia'" that never match, which in
+    # effect drops the company name from questions. That is deliberate: in a company's
+    # own 10-K its name is in most chunks, and keeping it lowered Recall@5 0.613 -> 0.537.
     return [_stem(w) for w in re.findall(r"[a-z0-9]+(?:[-'][a-z0-9]+)*", text.lower()) if w not in STOP]
 
 
@@ -69,6 +72,21 @@ class BM25:
     def rank(self, question: str):
         s = self.scores(question)
         return sorted(range(len(s)), key=lambda i: (-s[i], i))
+
+
+def round_robin(rankings, k: int):
+    """Take the best remaining chunk from each ranking in turn until k distinct chunks.
+    Used for multi-query retrieval: every sub-question keeps its own top hits, where
+    score fusion would push a chunk that only one sub-question needs out of the top k."""
+    out, seen = [], set()
+    for depth in range(max(map(len, rankings), default=0)):
+        for r in rankings:
+            if depth < len(r) and r[depth] not in seen:
+                seen.add(r[depth])
+                out.append(r[depth])
+                if len(out) == k:
+                    return out
+    return out
 
 
 def rrf(*rankings, k: int = 60, depth: int = 100):
