@@ -285,7 +285,9 @@ def polygon_snapshot(ticker: str):
         {"adjusted": "true", "sort": "asc", "limit": "365"}
     )
     agg_results = agg.get("results", [])
-    w52_high = round(max(r["h"] for r in agg_results), 2) if agg_results else "N/A"
+    if agg_results:
+        _daily_cache[ticker.upper()] = (time.time(), agg_results)  # reused by /api/history
+    w52_high =round(max(r["h"] for r in agg_results), 2) if agg_results else "N/A"
     w52_low  = round(min(r["l"] for r in agg_results), 2) if agg_results else "N/A"
 
     result = {
@@ -309,6 +311,7 @@ def polygon_snapshot(ticker: str):
 PERIOD_DAYS   = {"1mo": 30, "6mo": 180, "1y": 365, "5y": 1825}
 HIST_TTL_S    = 3600          # daily bars barely change intraday
 _hist_cache   = {}            # (ticker, period) -> (fetched_at, data)
+_daily_cache  = {}            # ticker -> (fetched_at, 1y of Polygon daily bars from polygon_snapshot)
 
 
 class RateLimited(Exception):
@@ -318,6 +321,16 @@ class RateLimited(Exception):
 def polygon_history(ticker: str, period: str = "6mo"):
     days      = PERIOD_DAYS.get(period, 180)
     date_from = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+
+    # The quote endpoint already fetched a year of bars: slice them instead of
+    # spending another call from Polygon's 5/min free quota.
+    daily = _daily_cache.get(ticker.upper())
+    if daily and days <= 365 and time.time() - daily[0] < HIST_TTL_S:
+        cutoff_ms = (datetime.now() - timedelta(days=days)).timestamp() * 1000
+        results = [r for r in daily[1] if r["t"] >= cutoff_ms]
+        if results:
+            return _bars_to_history(results)
+
     date_to   = datetime.now().strftime("%Y-%m-%d")
     data      = pg_get(
         f"/v2/aggs/ticker/{ticker}/range/1/day/{date_from}/{date_to}",
@@ -328,6 +341,10 @@ def polygon_history(ticker: str, period: str = "6mo"):
     results = data.get("results", [])
     if not results:
         return None
+    return _bars_to_history(results)
+
+
+def _bars_to_history(results):
     return {
         "dates":   [datetime.fromtimestamp(r["t"]/1000).strftime("%Y-%m-%d") for r in results],
         "prices":  [round(r["c"], 2) for r in results],
