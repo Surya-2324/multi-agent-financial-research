@@ -306,15 +306,25 @@ def polygon_snapshot(ticker: str):
     _pg_cache[ticker] = result
     return result
 
+PERIOD_DAYS   = {"1mo": 30, "6mo": 180, "1y": 365, "5y": 1825}
+HIST_TTL_S    = 3600          # daily bars barely change intraday
+_hist_cache   = {}            # (ticker, period) -> (fetched_at, data)
+
+
+class RateLimited(Exception):
+    """Upstream provider refused the call because of its per-minute quota."""
+
+
 def polygon_history(ticker: str, period: str = "6mo"):
-    period_days = {"1mo": 30, "6mo": 180, "1y": 365, "5y": 1825}
-    days      = period_days.get(period, 180)
+    days      = PERIOD_DAYS.get(period, 180)
     date_from = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
     date_to   = datetime.now().strftime("%Y-%m-%d")
     data      = pg_get(
         f"/v2/aggs/ticker/{ticker}/range/1/day/{date_from}/{date_to}",
         {"adjusted": "true", "sort": "asc", "limit": "5000"}
     )
+    if data.get("status") == "ERROR" and "exceeded" in str(data.get("error", "")).lower():
+        raise RateLimited(data.get("error"))
     results = data.get("results", [])
     if not results:
         return None
@@ -532,42 +542,66 @@ def api_quote(ticker: str):
     except Exception as e:
         return {"error": str(e)}
 
+def av_history(ticker: str, period: str = "6mo"):
+    """Daily bars from Alpha Vantage. Used for UK tickers and as the US fallback."""
+    av_period = "full" if period in ("1y", "5y") else "compact"
+    r = requests.get(AV_BASE, params={
+        "function": "TIME_SERIES_DAILY",
+        "symbol": ticker,
+        "outputsize": av_period,
+        "apikey": AV_KEY
+    }, timeout=15)
+    ts = r.json().get("Time Series (Daily)", {})
+    if not ts:
+        return None
+    cutoff = (datetime.now() - timedelta(days=PERIOD_DAYS.get(period, 180))).strftime("%Y-%m-%d")
+    dates, prices, highs, lows, volumes = [], [], [], [], []
+    for date_str in sorted(ts.keys()):
+        if date_str < cutoff:
+            continue
+        bar = ts[date_str]
+        dates.append(date_str)
+        prices.append(round(float(bar["4. close"]), 2))
+        highs.append(round(float(bar["2. high"]), 2))
+        lows.append(round(float(bar["3. low"]), 2))
+        volumes.append(int(float(bar["5. volume"])))
+    if not dates:
+        return None
+    return {"dates": dates, "prices": prices, "highs": highs, "lows": lows, "volumes": volumes}
+
+
 @app.get("/api/history/{ticker}")
 def api_history(ticker: str, period: str = "6mo"):
+    key = (ticker.upper(), period)
+    cached = _hist_cache.get(key)
+    if cached and time.time() - cached[0] < HIST_TTL_S:
+        return cached[1]
+
+    rate_limited = False
+    hist = None
     try:
         if is_uk_ticker(ticker):
-            # Use Alpha Vantage for UK history
-            av_period = "full" if period in ("1y", "5y") else "compact"
-            r = requests.get(AV_BASE, params={
-                "function": "TIME_SERIES_DAILY",
-                "symbol": ticker,
-                "outputsize": av_period,
-                "apikey": AV_KEY
-            }, timeout=15)
-            ts = r.json().get("Time Series (Daily)", {})
-            if not ts:
-                return {"error": f"No history for {ticker}"}
-            period_days = {"1mo":30,"6mo":180,"1y":365,"5y":1825}
-            days = period_days.get(period, 180)
-            cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
-            dates, prices, highs, lows, volumes = [], [], [], [], []
-            for date_str in sorted(ts.keys()):
-                if date_str < cutoff:
-                    continue
-                bar = ts[date_str]
-                dates.append(date_str)
-                prices.append(round(float(bar["4. close"]), 2))
-                highs.append(round(float(bar["2. high"]), 2))
-                lows.append(round(float(bar["3. low"]), 2))
-                volumes.append(int(float(bar["5. volume"])))
-            return {"dates": dates, "prices": prices, "highs": highs, "lows": lows, "volumes": volumes}
-
-        hist = polygon_history(ticker, period)
-        if not hist:
-            return {"error": f"No history for {ticker}"}
-        return hist
+            hist = av_history(ticker, period)
+        else:
+            try:
+                hist = polygon_history(ticker, period)
+            except RateLimited:
+                rate_limited = True
+            if not hist:
+                hist = av_history(ticker, period)  # Polygon free tier is 5 calls/min
     except Exception as e:
+        if cached:
+            return cached[1]
         return {"error": str(e)}
+
+    if hist:
+        _hist_cache[key] = (time.time(), hist)
+        return hist
+    if cached:  # stale data beats an empty chart
+        return cached[1]
+    if rate_limited:
+        return {"error": f"Price history for {ticker} is rate-limited by the data provider. Try again in a minute."}
+    return {"error": f"No history for {ticker}"}
 
 @app.get("/api/news/{ticker}")
 def api_news(ticker: str):
