@@ -29,7 +29,7 @@ import mlflow
 import warnings
 warnings.filterwarnings("ignore")
 
-HEADERS = {"User-Agent": "Surya Prakash Gautam sprkashgautam.2002@gmail.com"}
+HEADERS = {"User-Agent": os.getenv("SEC_USER_AGENT", "atlas-financial-research admin@example.com")}
 
 # ── MLFLOW SETUP ─────────────────────────────────────────────────
 load_dotenv()

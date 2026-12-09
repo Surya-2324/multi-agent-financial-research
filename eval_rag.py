@@ -4,8 +4,9 @@ Atlas evaluation harness
 Measures two things with real data:
 
 1. RETRIEVAL QUALITY on SEC 10-K filings (Recall@k, Precision@k, Hit@k, MRR)
-   for the retriever used in production (lexical term-frequency scoring, copied
-   from app.py) and, optionally, a dense retriever (all-MiniLM-L6-v2).
+   for the production retriever (BM25, imported from retrieval.py exactly as
+   app.py uses it), the previous term-frequency scorer, a dense retriever
+   (all-MiniLM-L6-v2) and a BM25 + dense hybrid.
 2. LIVE API HEALTH (success rate, p50/p95 latency, field coverage) against the
    deployed backend.
 
@@ -15,7 +16,7 @@ A chunk counts as relevant if it contains any of those phrases.
 
 Usage
 -----
-  python eval_rag.py --golden golden_set.json --k 1 3 5 --retrievers keyword embedding
+  python eval_rag.py --golden golden_set.json --k 1 3 5 --retrievers keyword bm25 embedding hybrid
   python eval_rag.py --skip-retrieval --api https://Surya2324-atlas-financial-research.hf.space
   python eval_rag.py --golden golden_set.json --write-readme README.md
 """
@@ -40,8 +41,15 @@ except ImportError:
 # SEC requires a contact in the User-Agent; set SEC_USER_AGENT="Your Name you@example.com" in .env
 SEC_HEADERS = {"User-Agent": os.getenv("SEC_USER_AGENT", "atlas-financial-research admin@example.com")}
 CACHE_DIR = ".eval_cache"
-CHUNK_SIZE, STRIDE = 1600, 1200  # identical to app.py retrieve_10k_context
-STOP = {"the", "and", "for", "with", "that", "this", "from", "what", "how", "are"}
+from retrieval import BM25, CHUNK_SIZE, STRIDE, make_chunks, rrf  # same code app.py runs
+
+STOP = {"the", "and", "for", "with", "that", "this", "from", "what", "how", "are"}  # legacy scorer only
+LABELS = {
+    "keyword": "Term frequency (previous production)",
+    "bm25": "BM25 (production)",
+    "embedding": "Dense (all-MiniLM-L6-v2)",
+    "hybrid": "Hybrid BM25 + dense (RRF)",
+}
 PLACEHOLDER = "REPLACE_WITH_EXACT_PHRASE"
 EMBED_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 
@@ -88,13 +96,9 @@ def load_10k(ticker: str) -> str:
     raise RuntimeError(f"No 10-K found for {ticker}")
 
 
-def make_chunks(text: str):
-    return [text[i:i + CHUNK_SIZE] for i in range(0, len(text), STRIDE)]
-
-
 # ───────────────────────────── Retrievers ──────────────────────────────────
 def keyword_rank(chunks, question):
-    """Full ranking produced by the production lexical retriever."""
+    """Full ranking of the original term-frequency retriever, kept as a baseline."""
     terms = {t for t in re.findall(r"[a-zA-Z][a-zA-Z0-9]{2,}", question.lower()) if t not in STOP}
     scored = [(sum(c.lower().count(t) for t in terms), i) for i, c in enumerate(chunks)]
     scored = sorted([s for s in scored if s[0] > 0], key=lambda x: (-x[0], x[1]))
@@ -144,7 +148,7 @@ def run_retrieval_eval(golden, ks, retrievers):
     for item in golden:
         by_ticker.setdefault(item["ticker"].upper(), []).append(item)
 
-    dense = EmbeddingRetriever() if "embedding" in retrievers else None
+    dense = EmbeddingRetriever() if {"embedding", "hybrid"} & set(retrievers) else None
     per_question = {r: [] for r in retrievers}
     skipped = []
 
@@ -152,16 +156,24 @@ def run_retrieval_eval(golden, ks, retrievers):
         print(f"[retrieval] {ticker}: loading 10-K ...", flush=True)
         chunks = make_chunks(load_10k(ticker))
         chunks_norm = [norm(c) for c in chunks]
+        bm25 = BM25(chunks)
         for item in items:
+            q = item["question"]
             ev = [norm(e) for e in item["evidence"]]
             if not any(e in c for e in ev for c in chunks_norm):
-                skipped.append((ticker, item["question"], "evidence not found in any chunk"))
+                skipped.append((ticker, q, "evidence not found in any chunk"))
                 continue
+            rankings = {}
             if "keyword" in retrievers:
-                per_question["keyword"].append(score_ranking(keyword_rank(chunks, item["question"]), chunks_norm, ev, ks))
+                rankings["keyword"] = keyword_rank(chunks, q)
+            if {"bm25", "hybrid"} & set(retrievers):
+                rankings["bm25"] = bm25.rank(q)
             if dense:
-                per_question["embedding"].append(
-                    score_ranking(dense.rank(ticker, chunks, item["question"]), chunks_norm, ev, ks))
+                rankings["embedding"] = dense.rank(ticker, chunks, q)
+            if "hybrid" in retrievers:
+                rankings["hybrid"] = rrf(rankings["bm25"], rankings["embedding"])
+            for name in retrievers:
+                per_question[name].append(score_ranking(rankings[name], chunks_norm, ev, ks))
     summary = {name: mean_metrics(rows) for name, rows in per_question.items() if rows}
     n = len(next(iter(per_question.values()))) if per_question else 0
     return summary, n, skipped, len(by_ticker)
@@ -232,7 +244,7 @@ def render_markdown(meta, retrieval, api_stats):
         header = ["Retriever"] + [f"Recall@{k}" for k in ks] + [f"Precision@{k}" for k in ks] + ["MRR"]
         lines += ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
         for name, m in summary.items():
-            label = "Lexical (production)" if name == "keyword" else f"Dense ({EMBED_MODEL.split('/')[-1]})"
+            label = LABELS[name]
             row = [label] + [f"{m[f'recall@{k}']:.3f}" for k in ks] + [f"{m[f'precision@{k}']:.3f}" for k in ks] + [f"{m['mrr']:.3f}"]
             lines.append("| " + " | ".join(row) + " |")
         lines.append("")
@@ -263,7 +275,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--golden", default="golden_set.json")
     ap.add_argument("--k", type=int, nargs="+", default=[1, 3, 5])
-    ap.add_argument("--retrievers", nargs="+", default=["keyword"], choices=["keyword", "embedding"])
+    ap.add_argument("--retrievers", nargs="+", default=["keyword", "bm25"],
+                    choices=["keyword", "bm25", "embedding", "hybrid"])
     ap.add_argument("--api", default="https://Surya2324-atlas-financial-research.hf.space")
     ap.add_argument("--tickers", nargs="+", default=["AAPL", "MSFT", "NVDA", "JPM", "TSLA"])
     ap.add_argument("--repeats", type=int, default=3)

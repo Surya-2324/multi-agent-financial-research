@@ -52,23 +52,22 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           python << 'PYTHON'
-          from huggingface_hub import HfApi
+          from huggingface_hub import HfApi, CommitOperationAdd
           import os
 
           api = HfApi(token=os.environ["HF_TOKEN"])
           repo_id = "Surya2324/atlas-financial-research"
 
-          for f in ["app.py", "dashboard.html", "requirements.txt", "Dockerfile"]:
-              if os.path.exists(f):
-                  api.upload_file(
-                      path_or_fileobj=f,
-                      path_in_repo=f,
-                      repo_id=repo_id,
-                      repo_type="space",
-                      commit_message=f"CI: update {f}",
-                  )
-                  print(f"✅ {f} uploaded")
-
+          # One commit for all files, so the Space never rebuilds from a half-updated set
+          files = [f for f in ["app.py", "retrieval.py", "dashboard.html", "requirements.txt", "Dockerfile"]
+                   if os.path.exists(f)]
+          api.create_commit(
+              repo_id=repo_id,
+              repo_type="space",
+              operations=[CommitOperationAdd(path_in_repo=f, path_or_fileobj=f) for f in files],
+              commit_message=f"CI: deploy {os.environ.get('GITHUB_SHA', '')[:7]}",
+          )
+          print("✅ uploaded:", ", ".join(files))
           print("🚀 Deployed to HuggingFace!")
           PYTHON
 

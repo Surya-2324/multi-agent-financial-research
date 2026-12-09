@@ -14,9 +14,9 @@ import os
 from bs4 import BeautifulSoup
 
 # ── SEC requires you to identify yourself (free, no signup) ──────
-# Replace with your real name and email
+# SEC requires a contact: set SEC_USER_AGENT="Your Name you@example.com" in your environment
 HEADERS = {
-    "User-Agent": "Surya Prakash Gautam sprakashgautam.2002@gmail.com"
+    "User-Agent": os.getenv("SEC_USER_AGENT", "atlas-financial-research admin@example.com")
 }
 
 # Microsoft's CIK (Central Index Key) — SEC's ID for each company

@@ -62,8 +62,10 @@ _Run on 2026-12-09 · chunk=1600 chars, stride=1200_
 
 - **Golden set:** hand-written questions per ticker. Evidence is copied verbatim from the filing. A chunk is relevant if it contains any evidence phrase (case and whitespace ignored).
 - **Chunks:** 1600 characters, stride 1200, identical to production.
-- **Retrievers compared:** `keyword` (the production term-frequency scorer) and `embedding` (optional `all-MiniLM-L6-v2`, cosine).
+- **Retrievers compared:** `bm25` (production, from `retrieval.py`, which `app.py` and the harness both import), `keyword` (the previous term-frequency scorer, kept as a baseline), `embedding` (`all-MiniLM-L6-v2`, cosine) and `hybrid` (BM25 + dense, reciprocal rank fusion).
+- **Corpus:** the six 10-Ks cached in `.eval_cache/` (AAPL, MSFT, NVDA, JPM, AMZN, BA). `golden_set.json` records each filing's fiscal year.
 - Questions whose evidence is not found in any chunk are skipped and reported, not scored.
+- **Ablation:** a hand-made finance synonym list for query expansion lowered BM25 Recall@5 from 0.613 to 0.525, so it is off.
 - Cold start on the free Space is measured once and reported separately from warm latency.
 
 ### Reproduce
@@ -72,7 +74,7 @@ _Run on 2026-12-09 · chunk=1600 chars, stride=1200_
 pip install -r requirements.txt sentence-transformers
 export SEC_USER_AGENT="Your Name your@email.com"
 python eval_rag.py --golden golden_set.json --k 1 3 5 \
-  --retrievers keyword embedding \
+  --retrievers keyword bm25 embedding hybrid \
   --api https://Surya2324-atlas-financial-research.hf.space \
   --tickers AAPL MSFT NVDA JPM TSLA --repeats 3 \
   --write-readme README.md
@@ -82,7 +84,8 @@ Use `--skip-api` or `--skip-retrieval` to run half of it. Raw results land in `e
 
 ### Limitations
 
-- The live `/api/analyse` path uses **lexical** chunk scoring. Embeddings load at startup but are not used for retrieval. The `embedding` row is a comparison, not what production runs.
+- Production runs **BM25**, not the hybrid, even though the hybrid scores higher: embedding one large 10-K (JPM, ~1,200 chunks) took 57 s on an 8-core laptop, too slow on the free Space's CPU. Precomputing embeddings per filing would make it viable.
+- The golden set was written by the same person who tuned the retriever, so the numbers are optimistic. A held-out question set would be a fairer test.
 - MiniLM truncates input at about 256 tokens, shorter than a 1600-character chunk, which can understate dense retrieval.
 - The golden set is small and hand-built, so confidence intervals are wide. Report the question count with every number.
 - Relevance by phrase containment is strict: a correct chunk that words the fact differently counts as a miss.

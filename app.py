@@ -18,6 +18,8 @@ from pydantic import BaseModel
 
 from bs4 import BeautifulSoup
 
+from retrieval import BM25, make_chunks
+
 from langgraph.graph import StateGraph, END
 from langchain_groq import ChatGroq
 from langchain_huggingface import HuggingFaceEmbeddings
@@ -32,7 +34,8 @@ warnings.filterwarnings("ignore")
 
 # ── SETUP ────────────────────────────────────────────────────────
 load_dotenv()
-HEADERS      = {"User-Agent": "Surya Prakash Gautam sprkashgautam.2002@gmail.com"}
+# SEC asks for a contact in the User-Agent: set SEC_USER_AGENT="Name you@example.com" as a secret
+HEADERS      = {"User-Agent": os.getenv("SEC_USER_AGENT", "atlas-financial-research admin@example.com")}
 POLYGON_KEY  = os.getenv("POLYGON_API_KEY",   "TrcZU06aAEQ5en6FIGLbnHgjnAfvWSr0")
 AV_KEY       = os.getenv("ALPHA_VANTAGE_KEY", "L08WGK471ADL7BIH")
 POLYGON_BASE = "https://api.polygon.io"
@@ -230,65 +233,38 @@ def _uk_snapshot(ticker: str):
         "market_cap":     ov.get("MarketCapitalization", "N/A"),
         "currency":       "GBP",
     }
-    _pg_cache[ticker] = result
+    _pg_cache[ticker] = (time.time(), SNAP_TTL_S if price else 30, result)
     return result
 
 
 def polygon_snapshot(ticker: str):
     """Full snapshot — price, 52W high/low, volume, prev close.
     For UK tickers (.L), uses Alpha Vantage + Finnhub instead of Polygon."""
-    if ticker in _pg_cache:
-        return _pg_cache[ticker]
+    hit = _pg_cache.get(ticker)
+    if hit and time.time() - hit[0] < hit[1]:
+        return hit[2]
 
     # UK tickers — use Alpha Vantage for details + Finnhub for price
     if is_uk_ticker(ticker):
         return _uk_snapshot(ticker)
 
-    snap = pg_get(f"/v2/snapshot/locale/us/markets/stocks/tickers/{ticker}")
-    ts   = snap.get("ticker", {})
-    day  = ts.get("day", {})
-    prev = ts.get("prevDay", {})
-    last = ts.get("lastTrade", {})
-    min_ = ts.get("min", {})
+    # Polygon free plan: no /v2/snapshot (403), 5 calls/min. Two calls cover everything:
+    # reference details (cached 24h) and one year of daily bars (shared with /api/history).
+    res = _ticker_details(ticker)
+    try:
+        bars = year_bars(ticker)
+    except RateLimited:
+        bars = []
+    last     = bars[-1] if bars else {}
+    prev_bar = bars[-2] if len(bars) > 1 else {}
 
-    # 52W high/low from Polygon details endpoint
-    det  = pg_get(f"/v3/reference/tickers/{ticker}")
-    res  = det.get("results", {})
-
-    # 1. Try Finnhub for real-time price (free, reliable)
+    # Finnhub gives the live price; otherwise fall back to the latest daily close
     fh_price, fh_prev = finnhub_price(ticker)
-    
-    # 2. Fallback to Polygon snapshot
-    snap_price = day.get("c") or min_.get("c") or last.get("p") or prev.get("c")
-    
-    # 3. Fallback to latest daily agg
-    if not snap_price and not fh_price:
-        today = datetime.now().strftime("%Y-%m-%d")
-        week_ago = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
-        agg_recent = pg_get(
-            f"/v2/aggs/ticker/{ticker}/range/1/day/{week_ago}/{today}",
-            {"adjusted": "true", "sort": "desc", "limit": "1"}
-        )
-        agg_res = agg_recent.get("results", [])
-        if agg_res:
-            snap_price = agg_res[0].get("c")
-
-    price      = fh_price or snap_price or 0
-    prev_close = fh_prev or prev.get("c") or price
-    volume     = day.get("v") or prev.get("v", "N/A")
-
-    # 52W via aggs
-    date_from = (datetime.now() - timedelta(days=365)).strftime("%Y-%m-%d")
-    date_to   = datetime.now().strftime("%Y-%m-%d")
-    agg = pg_get(
-        f"/v2/aggs/ticker/{ticker}/range/1/day/{date_from}/{date_to}",
-        {"adjusted": "true", "sort": "asc", "limit": "365"}
-    )
-    agg_results = agg.get("results", [])
-    if agg_results:
-        _daily_cache[ticker.upper()] = (time.time(), agg_results)  # reused by /api/history
-    w52_high =round(max(r["h"] for r in agg_results), 2) if agg_results else "N/A"
-    w52_low  = round(min(r["l"] for r in agg_results), 2) if agg_results else "N/A"
+    price      = fh_price or last.get("c") or 0
+    prev_close = fh_prev or prev_bar.get("c") or price
+    volume     = last.get("v", "N/A")
+    w52_high = round(max(r["h"] for r in bars), 2) if bars else "N/A"
+    w52_low  = round(min(r["l"] for r in bars), 2) if bars else "N/A"
 
     result = {
         "price":          round(float(price), 2) if price else "N/A",
@@ -305,31 +281,65 @@ def polygon_snapshot(ticker: str):
         "market_cap":     res.get("market_cap", "N/A"),
         "currency":       res.get("currency_name", "usd").upper(),
     }
-    _pg_cache[ticker] = result
+    # Complete results live 5 min; partial ones (rate-limited) only 30s so they get retried
+    _pg_cache[ticker] = (time.time(), SNAP_TTL_S if bars and res else 30, result)
     return result
 
 PERIOD_DAYS   = {"1mo": 30, "6mo": 180, "1y": 365, "5y": 1825}
 HIST_TTL_S    = 3600          # daily bars barely change intraday
+SNAP_TTL_S    = 300           # quote snapshot freshness
 _hist_cache   = {}            # (ticker, period) -> (fetched_at, data)
-_daily_cache  = {}            # ticker -> (fetched_at, 1y of Polygon daily bars from polygon_snapshot)
+_daily_cache  = {}            # ticker -> (fetched_at, 1y of Polygon daily bars)
+_details_cache = {}           # ticker -> (fetched_at, Polygon reference details)
 
 
 class RateLimited(Exception):
     """Upstream provider refused the call because of its per-minute quota."""
 
 
+def _rate_limited(data: dict) -> bool:
+    return data.get("status") == "ERROR" and "exceeded" in str(data.get("error", "")).lower()
+
+
+def _ticker_details(ticker: str) -> dict:
+    hit = _details_cache.get(ticker.upper())
+    if hit and time.time() - hit[0] < 86400:
+        return hit[1]
+    res = pg_get(f"/v3/reference/tickers/{ticker}").get("results") or {}
+    if res:
+        _details_cache[ticker.upper()] = (time.time(), res)
+        return res
+    return hit[1] if hit else {}
+
+
+def year_bars(ticker: str):
+    """One year of daily bars, cached 1h. Serves the 52-week range, volume and every history period up to 1y."""
+    hit = _daily_cache.get(ticker.upper())
+    if hit and time.time() - hit[0] < HIST_TTL_S:
+        return hit[1]
+    date_from = (datetime.now() - timedelta(days=365)).strftime("%Y-%m-%d")
+    date_to   = datetime.now().strftime("%Y-%m-%d")
+    data = pg_get(f"/v2/aggs/ticker/{ticker}/range/1/day/{date_from}/{date_to}",
+                  {"adjusted": "true", "sort": "asc", "limit": "5000"})
+    bars = data.get("results", [])
+    if bars:
+        _daily_cache[ticker.upper()] = (time.time(), bars)
+        return bars
+    if hit:  # stale beats nothing
+        return hit[1]
+    if _rate_limited(data):
+        raise RateLimited(data.get("error"))
+    return []
+
+
 def polygon_history(ticker: str, period: str = "6mo"):
     days      = PERIOD_DAYS.get(period, 180)
     date_from = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
 
-    # The quote endpoint already fetched a year of bars: slice them instead of
-    # spending another call from Polygon's 5/min free quota.
-    daily = _daily_cache.get(ticker.upper())
-    if daily and days <= 365 and time.time() - daily[0] < HIST_TTL_S:
+    if days <= 365:
         cutoff_ms = (datetime.now() - timedelta(days=days)).timestamp() * 1000
-        results = [r for r in daily[1] if r["t"] >= cutoff_ms]
-        if results:
-            return _bars_to_history(results)
+        results = [r for r in year_bars(ticker) if r["t"] >= cutoff_ms]
+        return _bars_to_history(results) if results else None
 
     date_to   = datetime.now().strftime("%Y-%m-%d")
     data      = pg_get(
@@ -376,6 +386,8 @@ def av_overview(ticker: str):
         if "Symbol" in data:
             _av_cache[ticker] = data
             return data
+        if "premium" in str(data.get("Information", "")).lower():
+            _av_cache[ticker] = {}  # paid-only endpoint: stop spending the 25/day free quota on it
     except Exception:
         pass
     return {}
@@ -383,12 +395,66 @@ def av_overview(ticker: str):
 # ════════════════════════════════════════════════════════════════
 # SEC 10-K HELPERS
 # ════════════════════════════════════════════════════════════════
+_cik_map = {}
+
 def get_cik(ticker: str):
-    companies = requests.get("https://www.sec.gov/files/company_tickers.json", headers=HEADERS).json()
-    for e in companies.values():
-        if e["ticker"].upper() == ticker.upper():
-            return str(e["cik_str"]).zfill(10)
-    return None
+    if not _cik_map:
+        companies = requests.get("https://www.sec.gov/files/company_tickers.json", headers=HEADERS, timeout=30).json()
+        _cik_map.update({e["ticker"].upper(): str(e["cik_str"]).zfill(10) for e in companies.values()})
+    return _cik_map.get(ticker.upper())
+
+
+_eps_cache = {}  # ticker -> (fetched_at, ttm diluted EPS or None)
+
+
+def _days(a: str, b: str) -> int:
+    return (datetime.strptime(b, "%Y-%m-%d") - datetime.strptime(a, "%Y-%m-%d")).days
+
+
+def ttm_eps(ticker: str):
+    """Trailing-12-month diluted EPS from SEC XBRL: last fiscal year + current YTD - prior-year YTD."""
+    hit = _eps_cache.get(ticker.upper())
+    if hit and time.time() - hit[0] < 86400:
+        return hit[1]
+    eps = None
+    try:
+        cik = get_cik(ticker)
+        rows = []
+        for concept in (("EarningsPerShareDiluted", "EarningsPerShareBasicAndDiluted") if cik else ()):
+            r = requests.get(f"https://data.sec.gov/api/xbrl/companyconcept/CIK{cik}/us-gaap/{concept}.json",
+                             headers=HEADERS, timeout=15)
+            if r.status_code == 200:
+                rows = [x for x in r.json().get("units", {}).get("USD/shares", [])
+                        if x.get("form") in ("10-K", "10-Q") and x.get("start")]
+                if rows:
+                    break
+        annual = [x for x in rows if 350 <= _days(x["start"], x["end"]) <= 380]
+        if annual:
+            fy = max(annual, key=lambda x: x["end"])
+            eps = fy["val"]
+            ytd = [x for x in rows if 0 < _days(fy["end"], x["start"]) <= 7 and _days(x["start"], x["end"]) > 80]
+            if ytd:
+                cur = max(ytd, key=lambda x: x["end"])
+                span = _days(cur["start"], cur["end"])
+                prior = [x for x in rows if abs(_days(fy["start"], x["start"])) <= 7
+                         and abs(_days(x["start"], x["end"]) - span) <= 10]
+                if prior:
+                    eps = round(fy["val"] + cur["val"] - prior[0]["val"], 4)
+    except Exception:
+        eps = None
+    _eps_cache[ticker.upper()] = (time.time(), eps)
+    return eps
+
+
+def trailing_pe(ticker: str, price):
+    """P/E from live price and SEC TTM EPS; N/A for losses or missing data."""
+    try:
+        eps = ttm_eps(ticker)
+        if eps and eps > 0 and float(price) > 0:
+            return round(float(price) / eps, 2)
+    except (TypeError, ValueError):
+        pass
+    return "N/A"
 
 def download_10k(cik: str, ticker: str):
     path = f"/tmp/{ticker}_10k.txt"
@@ -412,24 +478,22 @@ def download_10k(cik: str, ticker: str):
             return clean
     return None
 
+_bm25_index = {}  # ticker -> (chunks, BM25 index); built once per process
+
+
 def retrieve_10k_context(ticker: str, question: str, k: int = 4):
     cik  = get_cik(ticker)
     if not cik:
         return None
-    text = download_10k(cik, ticker)
-    if not text:
-        return None
-    terms = {
-        t for t in re.findall(r"[a-zA-Z][a-zA-Z0-9]{2,}", question.lower())
-        if t not in {"the","and","for","with","that","this","from","what","how","are"}
-    }
-    chunks = [text[i:i+1600] for i in range(0, len(text), 1200)]
-    scored = sorted(
-        [(sum(c.lower().count(t) for t in terms), i, c)
-         for i, c in enumerate(chunks) if any(t in c.lower() for t in terms)],
-        key=lambda x: (-x[0], x[1])
-    )
-    return "\n\n".join(c for _, _, c in scored[:k]) if scored else "\n\n".join(chunks[:k])
+    if ticker.upper() not in _bm25_index:
+        text = download_10k(cik, ticker)
+        if not text:
+            return None
+        chunks = make_chunks(text)
+        _bm25_index[ticker.upper()] = (chunks, BM25(chunks))
+    chunks, bm25 = _bm25_index[ticker.upper()]
+    # BM25 (see retrieval.py; measured against golden_set.json by eval_rag.py)
+    return "\n\n".join(chunks[i] for i in bm25.rank(question)[:k])
 
 def get_live_data(ticker: str):
     try:
@@ -439,7 +503,7 @@ def get_live_data(ticker: str):
             "company":        pg.get("company", ticker),
             "current_price":  pg.get("price", "N/A"),
             "market_cap":     pg.get("market_cap", "N/A"),
-            "pe_ratio":       ov.get("TrailingPE", "N/A"),
+            "pe_ratio":       ov.get("TrailingPE") or trailing_pe(ticker, pg.get("price")),
             "forward_pe":     ov.get("ForwardPE", "N/A"),
             "52w_high":       pg.get("52w_high", "N/A"),
             "52w_low":        pg.get("52w_low", "N/A"),
@@ -541,7 +605,7 @@ def api_quote(ticker: str):
             "previous_close": pg.get("previous_close", "N/A"),
             "currency":       pg.get("currency", "USD"),
             "market_cap":     pg.get("market_cap", "N/A"),
-            "pe_ratio":       ov.get("TrailingPE", "N/A"),
+            "pe_ratio":       ov.get("TrailingPE") or trailing_pe(ticker, pg.get("price")),
             "forward_pe":     ov.get("ForwardPE", "N/A"),
             "dividend_yield": ov.get("DividendYield", "N/A"),
             "52w_high":       pg.get("52w_high", "N/A"),

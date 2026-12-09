@@ -23,7 +23,7 @@ import warnings
 warnings.filterwarnings("ignore")
 
 # SEC requires identification (free, no signup)
-HEADERS = {"User-Agent": "Surya Prakash Gautam sprkashgautam.2002@gmail.com"}
+HEADERS = {"User-Agent": os.getenv("SEC_USER_AGENT", "atlas-financial-research admin@example.com")}
 
 # ── SHARED RESOURCES ─────────────────────────────────────────────
 print("🔧 Initialising system...")
