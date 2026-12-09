@@ -29,13 +29,20 @@ All numbers below are produced by `eval_rag.py`. Nothing is hand-written. The bl
 <!-- EVAL:START -->
 _Run on 2026-12-09 · chunk=1600 chars, stride=1200_
 
-**Live API** — `https://Surya2324-atlas-financial-research.hf.space` · cold-start/warm-up 0.4s
+**Retrieval** — 40 questions across 6 10-K filings
+
+| Retriever | Recall@1 | Recall@3 | Recall@5 | Precision@1 | Precision@3 | Precision@5 | MRR |
+|---|---|---|---|---|---|---|---|
+| Lexical (production) | 0.125 | 0.350 | 0.425 | 0.125 | 0.133 | 0.095 | 0.234 |
+| Dense (all-MiniLM-L6-v2) | 0.163 | 0.388 | 0.463 | 0.175 | 0.133 | 0.095 | 0.282 |
+
+**Live API** — `https://Surya2324-atlas-financial-research.hf.space` · cold-start/warm-up 1.0s
 
 | Endpoint | Requests | Success | p50 | p95 | Field coverage |
 |---|---|---|---|---|---|
-| /api/quote | 15 | 100% | 0.30s | 0.76s | 62% |
-| /api/history | 15 | 33% | 0.22s | 0.29s | — |
-| /api/news | 15 | 100% | 0.23s | 0.25s | — |
+| /api/quote | 15 | 100% | 1.12s | 1.66s | 62% |
+| /api/history | 15 | 100% | 0.62s | 0.77s | — |
+| /api/news | 15 | 100% | 0.63s | 0.68s | — |
 
 <!-- EVAL:END -->
 

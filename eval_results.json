@@ -38,5 +38,30 @@
     "n_questions": 40,
     "skipped": []
   },
-  "api": null
+  "api": {
+    "endpoints": {
+      "quote": {
+        "success_rate": 1.0,
+        "p50_s": 1.116391658782959,
+        "p95_s": 1.664393424987793,
+        "field_coverage": 0.625,
+        "requests": 15
+      },
+      "history": {
+        "success_rate": 1.0,
+        "p50_s": 0.6214954853057861,
+        "p95_s": 0.7700321674346924,
+        "field_coverage": null,
+        "requests": 15
+      },
+      "news": {
+        "success_rate": 1.0,
+        "p50_s": 0.631624698638916,
+        "p95_s": 0.6829102039337158,
+        "field_coverage": null,
+        "requests": 15
+      }
+    },
+    "warmup_s": 0.9993617534637451
+  }
 }
