@@ -33,16 +33,18 @@ _Run on 2026-12-09 · chunk=1600 chars, stride=1200_
 
 | Retriever | Recall@1 | Recall@3 | Recall@5 | Precision@1 | Precision@3 | Precision@5 | MRR |
 |---|---|---|---|---|---|---|---|
-| Lexical (production) | 0.125 | 0.350 | 0.425 | 0.125 | 0.133 | 0.095 | 0.234 |
+| Term frequency (previous production) | 0.125 | 0.350 | 0.425 | 0.125 | 0.133 | 0.095 | 0.234 |
+| BM25 (production) | 0.200 | 0.400 | 0.613 | 0.200 | 0.175 | 0.150 | 0.346 |
 | Dense (all-MiniLM-L6-v2) | 0.163 | 0.388 | 0.463 | 0.175 | 0.133 | 0.095 | 0.282 |
+| Hybrid BM25 + dense (RRF) | 0.250 | 0.487 | 0.575 | 0.250 | 0.167 | 0.120 | 0.384 |
 
-**Live API** — `https://Surya2324-atlas-financial-research.hf.space` · cold-start/warm-up 1.0s
+**Live API** — `https://Surya2324-atlas-financial-research.hf.space` · cold-start/warm-up 0.7s
 
 | Endpoint | Requests | Success | p50 | p95 | Field coverage |
 |---|---|---|---|---|---|
-| /api/quote | 15 | 100% | 1.12s | 1.66s | 62% |
-| /api/history | 15 | 100% | 0.62s | 0.77s | — |
-| /api/news | 15 | 100% | 0.63s | 0.68s | — |
+| /api/quote | 15 | 100% | 0.60s | 1.47s | 88% |
+| /api/history | 15 | 100% | 0.57s | 0.69s | — |
+| /api/news | 15 | 100% | 0.66s | 0.75s | — |
 
 <!-- EVAL:END -->
 
