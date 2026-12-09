@@ -1,0 +1,56 @@
+{
+  "_instructions": [
+    "For each question, open the company's latest 10-K and copy 1-3 EXACT phrases (10-25 words each) that a correct answer depends on.",
+    "A retrieved chunk counts as relevant if it contains any phrase. Phrases must sit inside one chunk, so keep them short; whitespace and case are ignored.",
+    "Aim for 30-50 questions over 8-10 tickers. Mix: revenue/segments, risk factors, R&D, headcount, legal, capex, debt, buybacks.",
+    "The harness refuses to run while any evidence still says REPLACE_WITH_EXACT_PHRASE."
+  ],
+  "_corpus": "Evidence is quoted from the filings in data/, copied to .eval_cache/{TICKER}_10k.txt: AAPL FY2025 (Sep 27, 2025), MSFT FY2025 (Jun 30, 2025), NVDA FY2026 (Jan 25, 2026), JPM, AMZN and BA FY2025 (Dec 31, 2025). If the cache is rebuilt from a newer filing, re-check the evidence.",
+  "questions": [
+    {"ticker": "AAPL", "question": "What were Apple's total net sales for the most recent fiscal year?", "evidence": ["Rest of Asia Pacific 33,696 10 % 30,658 4 % 29,615 Total net sales $ 416,161 6 % $ 391,035 2 % $ 383,285"]},
+    {"ticker": "AAPL", "question": "What are the main supply chain risks Apple discloses?", "evidence": ["The Company relies on single-source partners in the U.S., Asia and Europe to supply and manufacture many components", "manufacturing is performed in whole or in part by outsourcing partners located primarily in China mainland, India, Japan, South Korea, Taiwan and Vietnam"]},
+    {"ticker": "AAPL", "question": "How much did Apple spend on research and development, and why did it grow?", "evidence": ["Research and development $ 34,550 10 % $ 31,370 5 % $ 29,915", "The growth in R&D expense during 2025 compared to 2024 was primarily driven by increases in headcount-related expenses and infrastructure-related costs"]},
+    {"ticker": "AAPL", "question": "How many employees does Apple have?", "evidence": ["As of September 27, 2025, the Company had approximately 166,000 full-time equivalent employees"]},
+    {"ticker": "AAPL", "question": "How much stock did Apple buy back during the year?", "evidence": ["During 2025, the Company repurchased 402 million shares of its common stock for $ 89.3 billion"]},
+    {"ticker": "AAPL", "question": "What is the status of the EU Digital Markets Act investigations into Apple?", "evidence": ["the Commission announced that it had opened a formal noncompliance investigation against the Company under Article 5(4) of the EU DMA"]},
+    {"ticker": "AAPL", "question": "What drove growth in Apple's Services revenue?", "evidence": ["Services net sales increased during 2025 compared to 2024 primarily due to higher net sales from advertising, the App Store and cloud services"]},
+
+    {"ticker": "MSFT", "question": "How much revenue did Microsoft Cloud generate?", "evidence": ["Microsoft Cloud revenue increased 23% to $168.9 billion"]},
+    {"ticker": "MSFT", "question": "What does Microsoft say about competition in AI?", "evidence": ["AI technology and services are a highly competitive and rapidly evolving market, and new competitors continue to enter the market"]},
+    {"ticker": "MSFT", "question": "How fast did Azure grow?", "evidence": ["Server products and cloud services revenue increased 23% driven by Azure and other cloud services revenue growth of 34%"]},
+    {"ticker": "MSFT", "question": "How many people does Microsoft employ, and where?", "evidence": ["As of June 30, 2025, we employed approximately 228,000 people on a full-time basis, 125,000 in the U.S. and 103,000 internationally"]},
+    {"ticker": "MSFT", "question": "How much did Microsoft spend on share repurchases?", "evidence": ["we repurchased 31 million shares and 32 million shares of our common stock for $13.0 billion and $12.0 billion, respectively"]},
+    {"ticker": "MSFT", "question": "What antitrust risks does Microsoft disclose?", "evidence": ["U.S. and foreign antitrust authorities have previously brought enforcement actions and continue to scrutinize our business"]},
+
+    {"ticker": "NVDA", "question": "What share of NVIDIA revenue comes from data center?", "evidence": ["Revenue by End Market: (In millions) Data Center $ 193,737 $ 115,186 $ 47,525", "Revenue for fiscal year 2026 was $215.9 billion, up 65% from a year ago"]},
+    {"ticker": "NVDA", "question": "What export control risks does NVIDIA disclose for China?", "evidence": ["the USG informed us that it requires a license for export to China (including Hong Kong and Macau) and D:5 countries", "we incurred a $4.5 billion charge in the first quarter of fiscal year 2026 associated with H20 for excess inventory and purchase obligations"]},
+    {"ticker": "NVDA", "question": "How concentrated is NVIDIA's customer base?", "evidence": ["sales to one direct customer represented 22% of total revenue and sales to another direct customer represented 14% of total revenue"]},
+    {"ticker": "NVDA", "question": "How many employees does NVIDIA have, and how many work in R&D?", "evidence": ["we had approximately 42,000 employees in 38 countries; 31,000 were engaged in research and development"]},
+    {"ticker": "NVDA", "question": "What drove the increase in NVIDIA's research and development expenses?", "evidence": ["The increases in research and development expenses for fiscal year 2026 were driven by a 29% increase in compensation and benefits expense"]},
+    {"ticker": "NVDA", "question": "How much stock did NVIDIA repurchase?", "evidence": ["In fiscal year 2026, we repurchased 282 million shares of our common stock for $40.4 billion"]},
+    {"ticker": "NVDA", "question": "Which foundries manufacture NVIDIA's chips?", "evidence": ["We utilize foundries, such as Taiwan Semiconductor Manufacturing Company Limited, or TSMC, and Samsung Electronics Co., Ltd., or Samsung, to produce our semiconductor wafers"]},
+
+    {"ticker": "JPM", "question": "What was JPMorgan's CET1 capital ratio?", "evidence": ["CET1 capital was $288.5 billion, and the Standardized and Advanced CET1 ratios were 14.6% and 14.1%, respectively"]},
+    {"ticker": "JPM", "question": "What CET1 ratio is JPMorgan required to hold?", "evidence": ["Standardized CET1 capital ratio requirement, including regulatory buffers, was 11.5% as of December 31, 2025"]},
+    {"ticker": "JPM", "question": "What was JPMorgan's net income and return on equity?", "evidence": ["JPMorganChase reported net income of $57.0 billion for 2025, down 2%, earnings per share of $20.02, ROE of 17% and ROTCE of 20%"]},
+    {"ticker": "JPM", "question": "What was JPMorgan's total net revenue?", "evidence": ["Total net revenue was $182.4 billion, up 3%"]},
+    {"ticker": "JPM", "question": "How large was JPMorgan's provision for credit losses?", "evidence": ["The provision for credit losses was $14.2 billion. Net charge-offs were $9.8 billion"]},
+    {"ticker": "JPM", "question": "What is JPMorgan's total allowance for credit losses?", "evidence": ["The total allowance for credit losses was $31.2 billion at December 31, 2025"]},
+    {"ticker": "JPM", "question": "What share repurchase program did JPMorgan authorize?", "evidence": ["the Firm announced that its Board of Directors had authorized a new $50 billion common share repurchase program, effective July 1, 2025"]},
+
+    {"ticker": "AMZN", "question": "What were Amazon's consolidated net sales?", "evidence": ["Consolidated Net sales $ 574,785 $ 637,959 $ 716,924"]},
+    {"ticker": "AMZN", "question": "How much revenue did AWS generate?", "evidence": ["AWS Net sales $ 90,757 $ 107,556 $ 128,725"]},
+    {"ticker": "AMZN", "question": "How fast did AWS sales grow and why?", "evidence": ["AWS sales increased 20% in 2025, compared to the prior year. The sales growth primarily reflects increased customer usage"]},
+    {"ticker": "AMZN", "question": "How much did Amazon spend on capital expenditures?", "evidence": ["Cash capital expenditures were $77.7 billion, and $128.3 billion in 2024 and 2025, which primarily reflect investments in technology infrastructure"]},
+    {"ticker": "AMZN", "question": "How many employees does Amazon have?", "evidence": ["As of December 31, 2025, we employed approximately 1,576,000 full-time and part-time employees"]},
+    {"ticker": "AMZN", "question": "What legal proceedings involving the FTC does Amazon disclose?", "evidence": ["primarily related to the settlement of a lawsuit with the Federal Trade Commission", "we are litigating a number of matters alleging price fixing, monopolization, and consumer protection claims"]},
+
+    {"ticker": "BA", "question": "How large is Boeing's order backlog?", "evidence": ["Total Backlog $682,207 $521,336 Contractual backlog $639,721 $498,802"]},
+    {"ticker": "BA", "question": "What are Boeing's plans for the 737 production rate?", "evidence": ["These plans include increasing the 737 production rate to 47 per month in 2026, as well as further production rate increases that will require a new production line"]},
+    {"ticker": "BA", "question": "How did the 737 production rate recover during 2025?", "evidence": ["Throughout 2025, the rate recovered from below 38 aircraft per month at the beginning of the year to 42 per month"]},
+    {"ticker": "BA", "question": "What regulatory scrutiny does Boeing face from the FAA?", "evidence": ["as a result of the 737-9 door plug accident in January 2024, the FAA investigated the 737 quality control system"]},
+    {"ticker": "BA", "question": "How did Boeing acquire Spirit AeroSystems?", "evidence": ["we completed the acquisition of Spirit AeroSystems Holdings, Inc. (Spirit) by exchanging approximately $4.7 billion of Boeing shares"]},
+    {"ticker": "BA", "question": "What business did Boeing divest, and for how much?", "evidence": ["Digital Aviation Solutions business (Digital Aviation Solutions Divestiture) for $10.55 billion in an all-cash transaction"]},
+    {"ticker": "BA", "question": "What was Boeing's operating cash flow?", "evidence": ["provided by operating activities was $1.1 billion during 2025 compared with net cash used of $12.1 billion during 2024"]}
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "meta": {
+    "date": "2026-12-09",
+    "ks": [
+      1,
+      3,
+      5
+    ],
+    "api": "https://Surya2324-atlas-financial-research.hf.space"
+  },
+  "retrieval": {
+    "summary": {
+      "keyword": {
+        "recall@1": 0.125,
+        "precision@1": 0.125,
+        "hit@1": 0.125,
+        "recall@3": 0.35,
+        "precision@3": 0.13333333333333333,
+        "hit@3": 0.35,
+        "recall@5": 0.425,
+        "precision@5": 0.095,
+        "hit@5": 0.425,
+        "mrr": 0.23416666666666666
+      },
+      "embedding": {
+        "recall@1": 0.1625,
+        "precision@1": 0.175,
+        "hit@1": 0.175,
+        "recall@3": 0.3875,
+        "precision@3": 0.13333333333333333,
+        "hit@3": 0.4,
+        "recall@5": 0.4625,
+        "precision@5": 0.095,
+        "hit@5": 0.475,
+        "mrr": 0.2816666666666667
+      }
+    },
+    "n_questions": 40,
+    "skipped": []
+  },
+  "api": null
+}

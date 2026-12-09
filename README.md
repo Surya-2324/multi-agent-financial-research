@@ -1,9 +1,109 @@
-# multi-agent-financial-research
-Multi-agent financial research system using LangGraph, Groq, ChromaDB, MLflow — production agentic AI with governance
+# Atlas: Multi-Agent Financial Research
 
-## Railway environment variables
+A prototype multi-agent research assistant for US and LSE equities. It combines live market data, SEC 10-K retrieval and an LLM analyst, served from a FastAPI backend with a static dashboard.
 
-The AI analysis endpoint uses Groq via `langchain-groq`. Set `GROQ_API_KEY`
-in Railway to a valid Groq API key, then redeploy or restart the service. A
-missing, expired, or non-Groq key will make `/api/analyse` return a 401
-`invalid_api_key` error.
+> **Prototype.** Limited searches (free-tier APIs), not financial advice.
+
+- Dashboard: https://atlasagent-omega.vercel.app/
+- API: https://Surya2324-atlas-financial-research.hf.space
+- Governance logs (MLflow): https://dagshub.com/Surya-2324/multi-agent-financial-research.mlflow
+
+## Architecture
+
+```mermaid
+flowchart LR
+  U[Vercel dashboard] --> A[FastAPI on HF Space]
+  A --> F[Finnhub: live price]
+  A --> P[Polygon: details, history, news]
+  A --> V[Alpha Vantage: fundamentals]
+  A --> R[10-K retriever] --> S[(SEC EDGAR)]
+  A --> L[Groq llama-3.3-70b] --> M[MLflow / DagsHub]
+```
+
+Agents (LangGraph): Planner, RAG, Data, Analyst. Production uses a lightweight path (`run_lightweight_analysis`).
+
+## Evaluation
+
+All numbers below are produced by `eval_rag.py`. Nothing is hand-written. The block is overwritten automatically when you run the harness with `--write-readme`.
+
+<!-- EVAL:START -->
+_Run on 2026-12-09 · chunk=1600 chars, stride=1200_
+
+**Live API** — `https://Surya2324-atlas-financial-research.hf.space` · cold-start/warm-up 0.4s
+
+| Endpoint | Requests | Success | p50 | p95 | Field coverage |
+|---|---|---|---|---|---|
+| /api/quote | 15 | 100% | 0.30s | 0.76s | 62% |
+| /api/history | 15 | 33% | 0.22s | 0.29s | — |
+| /api/news | 15 | 100% | 0.23s | 0.25s | — |
+
+<!-- EVAL:END -->
+
+### Metrics
+
+| Metric | Definition |
+|---|---|
+| Recall@k | Fraction of a question's golden evidence phrases found in the top-k chunks |
+| Precision@k | Fraction of the top-k chunks containing at least one evidence phrase |
+| Hit@k | 1 if any top-k chunk contains evidence, else 0 |
+| MRR | Mean of 1/rank of the first relevant chunk |
+| p50 / p95 latency | Median and 95th percentile response time per endpoint, warm |
+| Success rate | Share of API calls returning HTTP 200 with valid JSON |
+| Field coverage | Share of `/api/quote` fields (price, previous close, market cap, P/E, 52w high/low, target, volume) that are non-null |
+
+### Method
+
+- **Golden set:** hand-written questions per ticker. Evidence is copied verbatim from the filing. A chunk is relevant if it contains any evidence phrase (case and whitespace ignored).
+- **Chunks:** 1600 characters, stride 1200, identical to production.
+- **Retrievers compared:** `keyword` (the production term-frequency scorer) and `embedding` (optional `all-MiniLM-L6-v2`, cosine).
+- Questions whose evidence is not found in any chunk are skipped and reported, not scored.
+- Cold start on the free Space is measured once and reported separately from warm latency.
+
+### Reproduce
+
+```bash
+pip install -r requirements.txt sentence-transformers
+export SEC_USER_AGENT="Your Name your@email.com"
+python eval_rag.py --golden golden_set.json --k 1 3 5 \
+  --retrievers keyword embedding \
+  --api https://Surya2324-atlas-financial-research.hf.space \
+  --tickers AAPL MSFT NVDA JPM TSLA --repeats 3 \
+  --write-readme README.md
+```
+
+Use `--skip-api` or `--skip-retrieval` to run half of it. Raw results land in `eval_results.json`.
+
+### Limitations
+
+- The live `/api/analyse` path uses **lexical** chunk scoring. Embeddings load at startup but are not used for retrieval. The `embedding` row is a comparison, not what production runs.
+- MiniLM truncates input at about 256 tokens, shorter than a 1600-character chunk, which can understate dense retrieval.
+- The golden set is small and hand-built, so confidence intervals are wide. Report the question count with every number.
+- Relevance by phrase containment is strict: a correct chunk that words the fact differently counts as a miss.
+- Retrieval metrics do not measure answer quality. LLM answer faithfulness is not yet evaluated.
+- Free-tier rate limits and cold starts affect latency and success rate.
+
+## API
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/search?q=` | Company search (US + 30 LSE tickers) |
+| `GET /api/quote/{ticker}` | Price, fundamentals, analyst target |
+| `GET /api/history/{ticker}?period=6mo` | Price history |
+| `GET /api/news/{ticker}` | Recent news |
+| `POST /api/analyse` | 10-K retrieval + LLM analysis |
+
+LSE prices are quoted in pence (GBX) and shown with a `p` suffix.
+
+## Tech stack
+
+Python, FastAPI, LangGraph, Groq (llama-3.3-70b-versatile), Finnhub, Polygon.io, Alpha Vantage, SEC EDGAR, MLflow, DagsHub, Docker, GitHub Actions, pytest, HuggingFace Spaces, Vercel.
+
+## Setup
+
+```bash
+cp .env.example .env   # add FINNHUB_API_KEY, POLYGON_API_KEY, ALPHAVANTAGE_API_KEY, GROQ_API_KEY
+pip install -r requirements.txt
+uvicorn app:app --port 7860
+```
+
+Never commit keys. Rotate any key that has appeared in source.
