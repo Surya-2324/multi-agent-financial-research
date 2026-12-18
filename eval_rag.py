@@ -39,7 +39,7 @@ except ImportError:
     pass
 
 # SEC requires a contact in the User-Agent; set SEC_USER_AGENT="Your Name you@example.com" in .env
-SEC_HEADERS = {"User-Agent": os.getenv("SEC_USER_AGENT", "atlas-financial-research admin@example.com")}
+SEC_HEADERS = {"User-Agent": os.getenv("SEC_USER_AGENT") or "atlas-financial-research admin@example.com"}
 CACHE_DIR = ".eval_cache"
 from retrieval import BM25, CHUNK_SIZE, STRIDE, make_chunks, rrf  # same code app.py runs
 
@@ -67,14 +67,21 @@ def get_cik(ticker: str):
     return None
 
 
-def load_10k(ticker: str) -> str:
-    from bs4 import BeautifulSoup
+def load_10k(ticker: str, url: str = None) -> str:
+    """10-K text, cached. `url` pins the exact filing; without it the latest 10-K is used."""
 
     os.makedirs(CACHE_DIR, exist_ok=True)
     path = os.path.join(CACHE_DIR, f"{ticker}_10k.txt")
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
             return f.read()
+    text = fetch_filing(url or latest_10k_url(ticker))
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    return text
+
+
+def latest_10k_url(ticker: str) -> str:
     cik = get_cik(ticker)
     if not cik:
         raise RuntimeError(f"No CIK for {ticker}")
@@ -84,16 +91,19 @@ def load_10k(ticker: str) -> str:
         if form == "10-K":
             acc = recent["accessionNumber"][i].replace("-", "")
             doc = recent["primaryDocument"][i]
-            url = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{acc}/{doc}"
-            html = requests.get(url, headers=SEC_HEADERS, timeout=60).content
-            soup = BeautifulSoup(html, "lxml")
-            for t in soup(["script", "style"]):
-                t.decompose()
-            text = "\n".join(l.strip() for l in soup.get_text(" ").splitlines() if l.strip())
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(text)
-            return text
+            return f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{acc}/{doc}"
     raise RuntimeError(f"No 10-K found for {ticker}")
+
+
+def fetch_filing(url: str) -> str:
+    from bs4 import BeautifulSoup
+
+    r = requests.get(url, headers=SEC_HEADERS, timeout=60)
+    r.raise_for_status()  # never cache an SEC error page as if it were the filing
+    soup = BeautifulSoup(r.content, "lxml")
+    for t in soup(["script", "style"]):
+        t.decompose()
+    return "\n".join(l.strip() for l in soup.get_text(" ").splitlines() if l.strip())
 
 
 # ───────────────────────────── Retrievers ──────────────────────────────────
@@ -143,7 +153,7 @@ def mean_metrics(rows):
     return {k: statistics.mean(r[k] for r in rows) for k in keys}
 
 
-def run_retrieval_eval(golden, ks, retrievers):
+def run_retrieval_eval(golden, ks, retrievers, filings=None):
     by_ticker = {}
     for item in golden:
         by_ticker.setdefault(item["ticker"].upper(), []).append(item)
@@ -154,7 +164,7 @@ def run_retrieval_eval(golden, ks, retrievers):
 
     for ticker, items in by_ticker.items():
         print(f"[retrieval] {ticker}: loading 10-K ...", flush=True)
-        chunks = make_chunks(load_10k(ticker))
+        chunks = make_chunks(load_10k(ticker, (filings or {}).get(ticker)))
         chunks_norm = [norm(c) for c in chunks]
         bm25 = BM25(chunks)
         for item in items:
@@ -288,12 +298,13 @@ def main():
     retrieval = api_stats = None
     if not args.skip_retrieval:
         with open(args.golden, encoding="utf-8") as f:
-            golden = json.load(f)["questions"]
+            golden_file = json.load(f)
+        golden = golden_file["questions"]
         bad = [g for g in golden if any(PLACEHOLDER in e for e in g["evidence"])]
         if bad:
             sys.exit(f"{len(bad)} golden questions still contain '{PLACEHOLDER}'. "
                      "Copy exact phrases from the 10-K into 'evidence' first.")
-        retrieval = run_retrieval_eval(golden, args.k, args.retrievers)
+        retrieval = run_retrieval_eval(golden, args.k, args.retrievers, golden_file.get("filings"))
         for ticker, q, why in retrieval[2]:
             print(f"[skipped] {ticker}: {q!r} — {why}")
     if not args.skip_api:

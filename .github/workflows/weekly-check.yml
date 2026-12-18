@@ -1,0 +1,132 @@
+name: Atlas Weekly Health Check
+
+# Runs every Monday 07:00 UTC, and on demand from the Actions tab.
+on:
+  schedule:
+    - cron: "0 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  API_URL: https://Surya2324-atlas-financial-research.hf.space
+  # Fail the check if the live quote endpoint succeeds less often than this.
+  MIN_QUOTE_SUCCESS: "0.80"
+  # Optional: set a repo variable MIN_RECALL_AT_5 (e.g. 0.60) once you have a baseline.
+  MIN_RECALL_AT_5: ${{ vars.MIN_RECALL_AT_5 }}
+
+jobs:
+  health:
+    name: Live API + retrieval quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt pytest httpx
+
+      - name: Wake the Space (free tier sleeps)
+        run: |
+          for i in 1 2 3 4 5 6; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" -m 60 "$API_URL/api/search?q=AAPL" || true)
+            echo "attempt $i: HTTP $code"
+            [ "$code" = "200" ] && exit 0
+            sleep 20
+          done
+          echo "Space did not wake up"; exit 1
+
+      - name: Unit tests (strict, unlike the deploy pipeline)
+        run: pytest test_api.py -v --tb=short
+
+      - name: Decide whether the golden set is ready
+        id: golden
+        run: |
+          # Look only at the evidence: the placeholder text also appears in _instructions
+          if python -c "import json,sys; sys.exit(any('REPLACE_WITH_EXACT_PHRASE' in e for q in json.load(open('golden_set.json', encoding='utf-8'))['questions'] for e in q['evidence']))"; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Golden set still has placeholders: retrieval eval skipped."
+          fi
+
+      - name: Run evaluation
+        shell: bash  # enables pipefail, so a crash is not hidden by tee
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: |
+          rm -f eval_results.json  # the repo has a committed copy; never judge stale results
+          ARGS="--api $API_URL --tickers AAPL MSFT NVDA JPM TSLA --repeats 3"
+          if [ "${{ steps.golden.outputs.ready }}" = "true" ]; then
+            ARGS="$ARGS --golden golden_set.json --k 1 3 5 --retrievers keyword bm25"
+          else
+            ARGS="$ARGS --skip-retrieval"
+          fi
+          python eval_rag.py $ARGS | tee eval_output.md
+
+      - name: Check thresholds
+        run: |
+          python - <<'PY'
+          import json, os, sys
+          r = json.load(open("eval_results.json"))
+          problems = []
+          quote = r["api"]["endpoints"]["quote"]["success_rate"]
+          if quote < float(os.environ["MIN_QUOTE_SUCCESS"]):
+              problems.append(f"/api/quote success {quote:.0%} is below {float(os.environ['MIN_QUOTE_SUCCESS']):.0%}")
+          floor = os.environ.get("MIN_RECALL_AT_5")
+          if floor and r.get("retrieval"):
+              # Only BM25 runs in production; "keyword" is the old baseline
+              recall = r["retrieval"]["summary"].get("bm25", {}).get("recall@5", 0.0)
+              if recall < float(floor):
+                  problems.append(f"bm25 recall@5 {recall:.3f} is below {floor}")
+          if r.get("retrieval") and r["retrieval"]["skipped"]:
+              problems.append(f"{len(r['retrieval']['skipped'])} golden questions skipped: evidence not found in the filing")
+          if problems:
+              open("problems.txt", "w").write("\n".join(f"- {p}" for p in problems))
+              print("\n".join(problems)); sys.exit(1)
+          print("All thresholds passed")
+          PY
+
+      - name: Publish results to the run summary
+        if: always()
+        run: |
+          { echo "## Atlas weekly check"; echo; cat eval_output.md 2>/dev/null || echo "No results produced"; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep results as an artifact (trend over weeks)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results-${{ github.run_number }}
+          path: eval_results.json
+          retention-days: 90
+
+      - name: Open an issue if the check failed
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          body="Weekly health check failed. Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          [ -f problems.txt ] && body="$body"$'\n\n'"$(cat problems.txt)"
+          gh issue create --title "Weekly check failed ($(date -u +%F))" --body "$body"
+
+  dependencies:
+    name: Dependency vulnerability scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: pip-audit
+        run: |
+          pip install pip-audit
+          pip-audit -r requirements.txt

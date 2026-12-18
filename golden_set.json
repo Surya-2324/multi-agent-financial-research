@@ -5,7 +5,15 @@
     "Aim for 30-50 questions over 8-10 tickers. Mix: revenue/segments, risk factors, R&D, headcount, legal, capex, debt, buybacks.",
     "The harness refuses to run while any evidence still says REPLACE_WITH_EXACT_PHRASE."
   ],
-  "_corpus": "Evidence is quoted from the filings in data/, copied to .eval_cache/{TICKER}_10k.txt: AAPL FY2025 (Sep 27, 2025), MSFT FY2025 (Jun 30, 2025), NVDA FY2026 (Jan 25, 2026), JPM, AMZN and BA FY2025 (Dec 31, 2025). If the cache is rebuilt from a newer filing, re-check the evidence.",
+  "_corpus": "Evidence is quoted from the filings in data/, copied to .eval_cache/{TICKER}_10k.txt: AAPL FY2025 (Sep 27, 2025), MSFT FY2025 (Jun 30, 2025), NVDA FY2026 (Jan 25, 2026), JPM, AMZN and BA FY2025 (Dec 31, 2025). The exact filings are pinned in \"filings\"; when you pin a newer one, delete its cached text and re-check the evidence.",
+  "filings": {
+    "AAPL": "https://www.sec.gov/Archives/edgar/data/320193/000032019325000079/aapl-20250927.htm",
+    "MSFT": "https://www.sec.gov/Archives/edgar/data/789019/000095017025100235/msft-20250630.htm",
+    "NVDA": "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm",
+    "JPM": "https://www.sec.gov/Archives/edgar/data/19617/000162828026008131/jpm-20251231.htm",
+    "AMZN": "https://www.sec.gov/Archives/edgar/data/1018724/000101872426000004/amzn-20251231.htm",
+    "BA": "https://www.sec.gov/Archives/edgar/data/12927/000162828026004357/ba-20251231.htm"
+  },
   "questions": [
     {"ticker": "AAPL", "question": "What were Apple's total net sales for the most recent fiscal year?", "evidence": ["Rest of Asia Pacific 33,696 10 % 30,658 4 % 29,615 Total net sales $ 416,161 6 % $ 391,035 2 % $ 383,285"]},
     {"ticker": "AAPL", "question": "What are the main supply chain risks Apple discloses?", "evidence": ["The Company relies on single-source partners in the U.S., Asia and Europe to supply and manufacture many components", "manufacturing is performed in whole or in part by outsourcing partners located primarily in China mainland, India, Japan, South Korea, Taiwan and Vietnam"]},
