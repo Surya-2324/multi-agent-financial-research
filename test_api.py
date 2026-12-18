@@ -6,7 +6,6 @@ import time
 os.environ["GROQ_API_KEY"] = "test-key"
 os.environ["MLFLOW_TRACKING_URI"] = ""  # never log test runs to DagsHub
 
-import langchain_huggingface
 import pytest
 import requests
 from fastapi.testclient import TestClient
@@ -16,12 +15,11 @@ def _no_network(*args, **kwargs):
     raise RuntimeError("network access is disabled in tests")
 
 
-_real_get, _real_embeddings = requests.get, langchain_huggingface.HuggingFaceEmbeddings
+_real_get = requests.get
 requests.get = _no_network
-langchain_huggingface.HuggingFaceEmbeddings = lambda **kwargs: None  # skip the model download
 import app as atlas
 
-requests.get, langchain_huggingface.HuggingFaceEmbeddings = _real_get, _real_embeddings
+requests.get = _real_get
 
 client = TestClient(atlas.app)
 DAY_MS = 86_400_000

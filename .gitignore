@@ -11,6 +11,7 @@ audit_logs/
 mlflow.db
 mlruns/
 *.txt
+!requirements*.txt
 __pycache__/
 .env
 venv/

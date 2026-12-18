@@ -1,0 +1,14 @@
+# Extras for the week*.py scripts and the dense retriever in eval_rag.py; not deployed
+-r requirements.txt
+yfinance
+langchain
+langchain-chroma
+langchain-community
+langchain-huggingface
+langchain-ollama
+langchain-text-splitters
+langchain-core
+langgraph
+chromadb
+sentence-transformers
+dagshub

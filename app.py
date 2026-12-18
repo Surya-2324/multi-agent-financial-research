@@ -20,12 +20,7 @@ from bs4 import BeautifulSoup
 
 from retrieval import BM25, make_chunks, round_robin
 
-from langgraph.graph import StateGraph, END
 from langchain_groq import ChatGroq
-from langchain_huggingface import HuggingFaceEmbeddings
-from langchain_chroma import Chroma
-from langchain_text_splitters import RecursiveCharacterTextSplitter
-from langchain_core.documents import Document
 
 from dotenv import load_dotenv
 import mlflow
@@ -144,11 +139,6 @@ def is_groq_auth_error(exc: Exception) -> bool:
     return any(x in msg for x in ["invalid api key", "invalid_api_key", "authentication", "401"])
 
 print("✅ Groq LLM ready")
-
-# ── Embeddings ────────────────────────────────────────────────────
-print("🔧 Loading embeddings...")
-embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
-print("✅ Embeddings ready")
 
 # ── FASTAPI + CORS ────────────────────────────────────────────────
 app = FastAPI(title="Atlas — Financial Research Dashboard")
