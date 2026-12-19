@@ -1,10 +1,16 @@
 name: Atlas Weekly Health Check
 
 # Runs every Monday 07:00 UTC, and on demand from the Actions tab.
+# Dependency changes trigger the vulnerability scan right away.
 on:
   schedule:
     - cron: "0 7 * * 1"
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - requirements.txt
+      - .github/workflows/weekly-check.yml
 
 permissions:
   contents: read
@@ -20,6 +26,7 @@ env:
 jobs:
   health:
     name: Live API + retrieval quality
+    if: github.event_name != 'push'  # a push is redeploying the Space at the same moment
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
